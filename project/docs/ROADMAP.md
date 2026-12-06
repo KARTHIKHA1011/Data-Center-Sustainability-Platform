@@ -1,8 +1,317 @@
 # Roadmap
 
-Everything in this file is **designed but not built**. Nothing here has
-code yet unless a section explicitly says otherwise. Listed roughly in
-priority order.
+_Last updated: 2026-12-06._ This replaces the earlier "designed but not built"
+roadmap. Forecasting, the what-if engine, the recommendation engine, the
+Preferences page and ESG reporting from that roadmap are now implemented. The
+original design notes are kept at the bottom of this file for reference.
+
+## Where the project stands
+
+**Built:** telemetry ingestion with validation and duplicate protection; rule
+based flags (idle servers, stale, duplicate and over-provisioned storage);
+CPU and power estimation models; 15 and 60 minute CPU and memory forecasts
+(plus 6 and 24 hour window averages); a what-if engine with safety checks
+(same server type and region, CPU and memory under 75%, network under 75% of
+link capacity, predicted inlet temperature under 30 °C, plus forecast checks);
+priority-weighted recommendations with approve, snooze and dismiss; role based
+access; ESG and compliance reporting; a React dashboard.
+
+**Known gaps:** all telemetry is simulated; no end-to-end evaluation; no
+persistence baseline for the forecasts; forecasting algorithm is picked on the
+same test set that is reported; the idle server's memory forecast is not
+checked (only its CPU); the power model is weak (R² 0.42) yet drives every
+savings estimate; no automated tests, CI or containers; `main.py` and
+`recommendations.py` are each about 2,000 lines; safety limits, tariff, carbon
+and water factors are hard-coded.
+
+**Scope boundary:** recommendations only, a human always approves, and there
+is no direct hardware control. See "Explicitly out of scope" at the end of this
+file.
+
+---
+
+## Phase 1: Quick wins
+
+### 1. Persistence baseline
+- **Problem:** a forecast R² of 0.886 and MAE of about 6.5% means little on its
+  own. The simplest possible forecast is "CPU in 15 minutes equals CPU now". If
+  it scores close to the model, the model adds little.
+- **Catch in the simulator:** the simulator draws each reading around a fixed
+  per-server load level, with no drift or daily cycle. "CPU now" is then a
+  noisy copy of that level, while the model's previous-hour mean recovers it. So
+  the model probably beats persistence mainly by learning each server's usual
+  level, not by predicting changes. This has not been measured yet.
+- **Steps:**
+  1. Take the same held-out test samples used for the forecast tables.
+  2. Predict "same as the latest reading" for each.
+  3. Also predict "the server's average over the last hour".
+  4. Report MAE and R² for both next to Linear Regression, Random Forest and
+     XGBoost.
+- **Outcome:** a table row showing whether the forecasting is worth having.
+  Beating both baselines is real evidence. If it does not, fix it before
+  claiming anything.
+
+### 2. Memory check on the idle server
+- **Problem:** the paper says memory is forecast for the servers involved. In
+  the code, the idle server's forecast check looks only at CPU. A server at 5%
+  CPU but 70% memory would pass as safe to empty.
+- **Steps:**
+  1. In `recommendations.py`, forecast the idle server's memory as well as its
+     CPU.
+  2. Require both to stay under their idle limits.
+  3. Use the forecast memory when working out how much lands on the target.
+  4. Update the Fig. 4 and Fig. 5 text to match.
+- **Outcome:** paper and code agree, and a real edge case is covered.
+
+### 3. Fairer model selection
+- **Problem:** the last 20% of the data picks the winning algorithm and also
+  reports its score, which is slightly flattering.
+- **Steps:**
+  1. Keep the last 20% locked away.
+  2. Inside the first 80%, build time-ordered windows (train on the first 50%,
+     validate on the next 10%; then train on the first 60%, validate on the
+     next 10%; and so on).
+  3. Average each algorithm's error over those windows and apply the 5% rule
+     to the averages.
+  4. Retrain the winner on the full 80% and test once on the last 20%.
+- **Outcome:** an honest test score. Tables and Fig. 9 numbers will shift
+  slightly. Linear Regression will likely still win, but that is not
+  guaranteed. Note that a retrain uses the current database, so sample counts
+  and dates change too.
+
+### 4. Keep the docs current
+- **Problem:** this file used to say forecasting, what-if and recommendations
+  were not built.
+- **Steps:** mark each item done, partly done or not started. Review
+  `ARCHITECTURE.md` and `DECISIONS.md` for the same kind of drift.
+- **Outcome:** docs that match the code.
+
+---
+
+## Phase 2: Make it solid
+
+### 5. Automated tests
+- **Problem:** there are no tests. The safety checks decide whether a move is
+  safe, and one wrong edit could break them silently.
+- **Steps:** use pytest with FastAPI's test client and a throwaway database.
+  Example tests:
+  - a target at 74.9% CPU after the move passes, and one at 75.1% fails
+  - 30.1 °C fails the thermal check
+  - a target in another region is never offered
+  - a server below its threshold for 6 hours is flagged, and the flag clears
+    when load rises
+  - the savings formulas return known numbers for known inputs
+  - an operations engineer who tries to approve a recommendation gets a 403
+- **Outcome:** a change shows its effect in seconds.
+
+### 6. Docker
+- **Problem:** running GreenOps means installing Python, Postgres and Node, then
+  starting four simulators by hand.
+- **Steps:**
+  1. Write a Dockerfile each for the backend and the frontend.
+  2. Write a `docker-compose.yml` that starts Postgres, backend, frontend and
+     the simulators.
+  3. Run the database migrations on startup.
+  4. Keep passwords and the JWT secret in an environment file.
+- **Outcome:** `docker compose up` runs the whole project, which helps demos
+  and reviewers.
+
+### 7. CI (GitHub Actions)
+- **Problem:** tests only help if someone runs them.
+- **Steps:** add a workflow that installs dependencies, runs the tests and
+  builds the frontend on every push. Turn on branch protection so failing code
+  cannot merge into `main`.
+- **Outcome:** broken code cannot reach `main` unnoticed.
+
+### 8. Split the big files
+- **Problem:** `main.py` (about 2,000 lines) and `recommendations.py` (about
+  1,950) mix many jobs, which makes them hard to read and review.
+- **Steps:**
+  1. Move code into separate router files: users and auth, telemetry, servers,
+     forecasts, recommendations, analytics, reports and compliance.
+  2. Split `recommendations.py` into candidate search, what-if, scoring and
+     lifecycle.
+  3. Change no behavior. Run the tests before and after.
+- **Outcome:** code that is easier to understand, with proof that nothing
+  broke. Do this after item 5.
+
+### 9. Settings for fixed numbers
+- **Problem:** the 75% and 30 °C limits, tariff, carbon factor, water factors,
+  the 0.9 overhead factor, the 6 hour idle window and the 90 day stale rule are
+  written into the code.
+- **Steps:** keep them in one settings table (the project already has
+  `site_settings`), with today's values as defaults. Add a settings page that
+  only an infrastructure manager can edit.
+- **Also fix:** `RecommendationDetail.jsx` tells users to "Adjust the tariff in
+  Preferences", but no tariff setting appears to exist there. Either add it or
+  change the text.
+- **Outcome:** another site can use its own values without code changes, and
+  item 14 becomes easy.
+
+---
+
+## Phase 3: Prove it works
+
+### 10. Known-answer test
+- **Problem:** nothing shows that idle and storage detection is accurate.
+- **Steps:**
+  1. Write a scenario file that decides in advance which servers are idle and
+     which volumes are stale, duplicated or over-provisioned. Include tricky
+     cases, such as a server that is only briefly quiet.
+  2. Run it and compare GreenOps's flags with the planted truth.
+  3. Compute precision (how many flags were right) and recall (how many real
+     problems were found).
+- **Outcome:** two numbers you can report. This closes the gap of having no
+  end-to-end evaluation of detection.
+
+### 11. Compare with simple alternatives
+- **Problem:** a result means little without alternatives.
+- **Steps:**
+  1. Run a plain rule ("CPU below 20% for 6 hours, move to the least-loaded
+     server") and a Beloglazov-style consolidation heuristic on the same
+     simulated fleet and period.
+  2. Compare energy saved, number of moves, and how often each plan pushes a
+     target past 75% CPU or 30 °C.
+- **Outcome:** a clear claim, such as "GreenOps saves a little less but never
+  overloads a target". If the claim does not hold, you find that out too.
+
+### 12. Estimated versus actual savings
+- **Problem:** the what-if numbers rely on a power model with R² 0.42, and
+  nothing checks them.
+- **Steps:**
+  1. Add an "apply move" function to the simulator that switches the source off
+     and adds 0.9 times its load to the target.
+  2. Run about 20 recommended moves and measure the real change in facility
+     power.
+  3. Compare with each estimate and report the average error.
+- **Note:** the simulator uses its own power formula, so this tests the
+  pipeline and the power model, not real hardware.
+- **Outcome:** a real error figure for the savings.
+
+### 13. Ranges instead of single numbers
+- **Problem:** "saves 12 kWh" hides how uncertain it is.
+- **Steps:**
+  1. Take the model's errors on held-out data and use the 10th and 90th
+     percentile errors as a range.
+  2. Carry that range through the energy, cost and carbon formulas.
+  3. Show "8 to 15 kWh" on the recommendation.
+  4. Use the upper bound of the forecast in the safety check, and let wide
+     ranges lower the rank.
+- **Outcome:** operators can see how much to trust each recommendation.
+
+### 14. Sensitivity analysis
+- **Problem:** the limits, tariff and weights are assumptions.
+- **Steps:** change one at a time (tariff ₹6, ₹8 and ₹10; limit 70, 75 and 80%;
+  the 0.9 factor at 0.85 and 0.95; each weight up and down). Each time, record
+  whether the top recommendation changes and whether any candidate flips
+  between safe and unsafe.
+- **Outcome:** a table showing which assumptions matter.
+
+---
+
+## Phase 4: Real data
+
+### 15. Real telemetry
+- **Problem:** everything runs on a simulator.
+- **Steps:**
+  1. Write small adapters that read real sources and send them to the existing
+     endpoints: Prometheus for CPU, memory and network, power meters or IPMI
+     for power, the building system for cooling, disk or array tools for
+     storage.
+  2. Work out the inputs that do not exist directly, such as workload
+     intensity.
+  3. Add per-monitor API keys.
+- **Outcome:** the same pipeline running on real equipment. The ingestion layer
+  is source-independent, but expect unit and scale mismatches.
+
+### 16. Time-series database
+- **Problem:** if all monitors run continuously, telemetry adds about a quarter
+  of a million rows a day (13 servers, three streams every 15 seconds, plus
+  storage), which is tens of millions a year. Plain tables handle that badly.
+- **Steps:** use TimescaleDB (an add-on to Postgres, so most code stays).
+  Turn telemetry tables into time-partitioned tables, add hourly summaries for
+  analytics and ESG reports, and delete or shrink old raw readings.
+- **Outcome:** faster queries and longer history for forecasting.
+
+### 17. Retrain on real data
+- **Problem:** models trained on simulated and Kaggle data will not carry over.
+- **Steps:** retrain on real history with time-ordered splits. Hold out whole
+  servers to check the model on servers it has never seen. Report errors per
+  server and compare against persistence.
+- **Outcome:** scores that show how the model will behave in production.
+
+### 18. "Movable" flag
+- **Problem:** telemetry cannot show whether a workload can move. A GPU job, a
+  licensed application or a database may be fixed in place.
+- **Steps:** add a movable yes/no field per server or workload, with an
+  optional reason, set by an infrastructure manager. Make the what-if engine
+  skip non-movable sources, and optionally skip targets marked "do not add
+  load".
+- **Outcome:** no impossible recommendations.
+
+### 18b. Criticality, SLA and redundancy gating (carried over)
+- Carried over from the original roadmap (see the historical section 5 below).
+  Add declared fields per server (criticality tier, SLA tier, redundancy role)
+  and apply them as a gate before a consolidation candidate is proposed, not as
+  a weighted score. This also covers part of what the "movable" flag does.
+
+### 19. Model monitoring
+- **Problem:** real workloads change, and a good model slowly gets worse.
+- **Steps:**
+  1. Compare each forecast with what actually happened 15 minutes later. The
+     forecasts table already stores forecasts, so the groundwork exists.
+  2. Track the live error per model and per server.
+  3. Alert when it rises well above the training error (for example 1.5 times).
+  4. Retrain on a schedule, run the new model quietly alongside the current one
+     for a week, and switch only if it wins. Keep old versions so you can roll
+     back.
+- **Outcome:** models that stay accurate, or at least tell you when they stop
+  being accurate.
+
+---
+
+## Phase 5: Close the loop
+
+### 20. Measure real savings
+- **Problem:** a recommendation only matters if it saves energy.
+- **Steps:** when an operator marks an action executed, compare power in
+  matching windows before and after (same hours of the day, similar load).
+  Store the measured saving in the decision record and show it beside the
+  estimate on the Approved Actions page. Use the gap to correct future
+  estimates.
+- **Outcome:** measured savings you can report, and a system that learns from
+  outcomes. Changes in load make this tricky, so use matched windows.
+
+### 21. Alerts and multi-site
+- **Problem:** operators should not have to watch a dashboard, and real
+  organizations run several sites.
+- **Steps:**
+  1. Alerts: choose triggers (a new high-severity flag, a safety limit breach,
+     a new recommendation) and send them by email, Slack or Teams. Avoid
+     duplicates and let each user choose what they receive.
+  2. Multi-site: add a site table, link every server to a site, give each site
+     its own tariff, grid factor and limits, and restrict users to their sites.
+- **Outcome:** a tool that is useful day to day and ready for larger
+  deployments.
+
+---
+
+## Why this order
+
+Phase 1 is cheap and removes things a reviewer could pick at. Phase 2 lets you
+change code safely. Phase 3 produces the missing evidence. Phase 4 needs real
+equipment. Phase 5 only makes sense once the system runs for real.
+
+If only five things get done: items 1, 3, 5, 10 and 12.
+
+---
+
+## Original design notes (historical)
+
+The sections below are the original roadmap, kept for reference. Items 2, 3, 4
+and 6 below have since been built. Item 5 (criticality and SLA gating) is still
+open and is tracked as item 18b above. Item 1 (UI visual pass) should be
+checked against the current pages.
 
 ---
 
