@@ -72,7 +72,7 @@ simulation this checks the pipeline only. Real savings need real servers with
 power meters.
 
 ### 1.9 Stronger power model (about 1 week, plus data)
-Fit idle and peak power per server, or retrain on real data (see D3). Compare
+Fit idle and peak power per server, or retrain on real data (see D2). Compare
 with the current model on later data it has not seen, and switch only if it is
 clearly better. A different algorithm alone is unlikely to help much.
 
@@ -95,7 +95,7 @@ recommendation at the same time.
 
 | Feature | Why |
 |---|---|
-| Carbon-aware scheduling | Run flexible jobs when the grid is cleaner. Needs hourly carbon data (D5) and a new "job" concept (power, duration, deadline). Saves carbon, not energy. |
+| Carbon-aware scheduling | Run flexible jobs when the grid is cleaner. Needs hourly carbon data (D4) and a new "job" concept (power, duration, deadline). Saves carbon, not energy. |
 | Backup and restore | The decision history must not be lost. |
 | Monitor health check | Warn when readings stop, so decisions are not made on old data. |
 | Model monitoring | Track live forecast error and detect drift. |
@@ -124,11 +124,11 @@ None has been downloaded or tested yet. Check terms again before use.
 
 | ID | Source | Use | Terms |
 |---|---|---|---|
-| D1 | [Processed cluster traces](https://zenodo.org/records/14564935), about 1.1 MB | Check forecasting on real server data | Listed CC BY 4.0; treat the Alibaba part as research or study only |
-| D2 | [SPECpower results](https://www.spec.org/power_ssj2008/results/) | Realistic idle and peak power in the simulator | [SPEC fair use](https://www.spec.org/products/fairuse/): state source and retrieval date |
-| D3 | [Cloud data center logs](https://zenodo.org/records/10069402), about 797 MB | Retrain the power model | CC BY 4.0, cite the authors' paper |
-| D4 | Our own machines | Live CPU and memory readings for demos (power still estimated) | Our own data |
-| D5 | [Electricity Maps](https://www.electricitymaps.com/free) | Hourly carbon intensity for scheduling | Free for academic research with attribution; product use is paid. India history and forecasts in free access not confirmed |
+| D1 | [Alibaba 2018 machine usage](https://github.com/alibaba/clusterdata), per machine | Check forecasting on real server data | Research or study use only; form required |
+| D2 | [Cloud data center logs](https://zenodo.org/records/10069402), about 797 MB | Retrain the power model | CC BY 4.0, cite the authors' paper |
+| D3 | [SPECpower results](https://www.spec.org/power_ssj2008/results/) | Realistic idle and peak power in the simulator | [SPEC fair use](https://www.spec.org/products/fairuse/): state source and retrieval date |
+| D4 | [Electricity Maps](https://portal.electricitymaps.com/datasets) | Hourly carbon intensity for scheduling | [Free for academic research](https://www.electricitymaps.com/free) with attribution; product use is paid. Southern India 2021 to 2024 download still to be confirmed |
+| D5 | Our own machines | Live CPU and memory readings for demos (power still estimated) | Our own data |
 
 Keep the 0.710 kg CO2/kWh factor for ESG reporting. Electricity Maps may count
 emissions differently, so do not mix the two.
@@ -139,7 +139,6 @@ emissions differently, so do not mix the two.
 |---|---|---|
 | [M100 ExaData](https://zenodo.org/record/7588815) | Power model with fan and temperature inputs | CC BY 4.0; large |
 | [Azure traces](https://github.com/Azure/AzurePublicDataset) | CPU forecasting | CC BY 4.0; CPU only |
-| [Alibaba 2018](https://github.com/alibaba/clusterdata) | Forecasting and idle detection | Research or study only |
 | [Google traces](https://github.com/google/cluster-data) | Power for machine groups | CC BY 4.0; BigQuery only |
 | [OCP server power](https://zenodo.org/records/11372221) | Effect of load and fans on power | CC BY 4.0 |
 | [Replayed Azure VMs with power](https://zenodo.org/records/14775781) | Second power-model check | CC BY 4.0 |

@@ -22,35 +22,47 @@ accepted/snoozed/dismissed by an operator.
 
 ## Status
 
-Phase 1 and Phase 2 are built and run end to end against live telemetry:
+The current version is built and runs end to end on simulated telemetry:
 
 - Rule-based waste detection (idle servers, stale/duplicate/over-provisioned storage)
 - Per-server-type, dataset-derived idle thresholds
-- Two ML validation models (CPU + power estimation) trained on a real Kaggle dataset
-- Near-term CPU/memory forecasting (lagged-feature model, honest trend fallback)
-- Real what-if simulation for consolidation: ranks every same-type candidate,
-  gates on CPU, memory, network throughput, and predicted thermal impact —
-  both for the current snapshot and each candidate's own forecast, **and**
-  the source server's own forecast (not just the target's)
+- CPU and power estimation models trained on a public Kaggle dataset
+- CPU and memory forecasts 15 and 60 minutes ahead, with 6 and 24 hour
+  window averages
+- What-if simulation for consolidation: ranks candidates of the same server
+  type **and region**, and checks CPU, memory, network throughput and predicted
+  inlet temperature, plus the 15-minute forecast of the target (CPU, memory)
+  and of the source (CPU)
 - Weighted, configurable recommendation ranking
-- Operator decisions (accept / snooze / dismiss) with full audit trail,
-  including who decided and their role
+- Operator decisions (approve / snooze / dismiss), recorded with who decided
+  and their role
 - Manual "approved actions" attestation (mark a decision as actually executed)
-- ESG decision-log report with CSV export
-- Compliance-readiness panel — indicative alignment with the EU Delegated
+- ESG decision-log report with CSV and PDF export
+- Compliance-readiness panel: indicative alignment with the EU Delegated
   Regulation (EU) 2024/1364 data-centre indicators and SEBI BRSR Core,
   never described as "compliant" or "certified"
-- Role-based access control (infrastructure manager / sustainability manager
-  / operations engineer), JWT auth
+- Login (JWT) with three roles: infrastructure manager, sustainability
+  manager, operations engineer
 
-**Deliberately not built**, named rather than hidden:
+**This is a prototype.** Run it on your own machine or a trusted network; it is
+not hardened for exposure to untrusted users.
 
-- **Criticality / SLA gating** — telemetry can't tell you *why* a server
-  matters, only *how hard* it's working, so nothing here gates a
-  recommendation on business criticality.
-- **Target storage capacity / electrical capacity** as a consolidation
-  safety check — "safe" currently means CPU, memory, network, and thermal.
-- Any automatic execution of a recommendation, ever.
+**Known limitations:**
+
+- All live telemetry is simulated, so savings are estimates and have not been
+  measured on real equipment.
+- No end-to-end evaluation of detection accuracy or savings yet, and no
+  automated tests.
+- The power model is weak (R² 0.42) and feeds the savings estimate.
+- Model algorithms are chosen on the same held-out data that is reported, so
+  the scores may be slightly optimistic.
+- Nothing gates a recommendation on business criticality or SLA: telemetry
+  shows how hard a server is working, not why it matters.
+- Storage and electrical capacity of the target are not checked.
+- Nothing is ever executed automatically.
+
+What comes next: [Phase 2 plan](project/docs/PHASE2.md) and
+[roadmap](project/docs/ROADMAP.md).
 
 ---
 
@@ -77,49 +89,93 @@ Rule engine  Forecasting   ML validation   Compliance /
           React dashboard (role-aware)
 ```
 
-**Two pipelines never touch each other.** Live telemetry is 100% simulated
-(no real data-center access was available for this project) — the ML
-models train on a real, static, 10,000-row Kaggle dataset
-(`green_ai_datacenter.csv`), never on simulator output. They're connected
-only by matching schema. The dashboard never shows "real" readings, and the
-ML models never learned from the live simulators.
+**Where the training data comes from.** Live telemetry is 100% simulated (no
+real data-center access was available). The two estimation models are trained
+on a static, public, 10,000-row Kaggle dataset (`green_ai_datacenter.csv`).
+The forecasting models are trained on the telemetry stored in the database,
+which comes from the simulators.
 
 ---
 
 ## How to run it
 
-```bash
-# Backend
-cd project/backend
-python -m venv venv && source venv/bin/activate      # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-python -m app.compute_thresholds     # one-time: derive per-type idle thresholds from the dataset
-python -m app.train_model            # one-time: train CPU + power models (~15s)
-alembic upgrade head                 # apply schema migrations
-uvicorn app.main:app --reload --env-file .env    # API at http://localhost:8000
-.\venv\Scripts\python.exe -m uvicorn app.main:app --reload --env-file .env
+You need Python 3.10+, Node.js and PostgreSQL. Commands below are for Windows
+PowerShell.
 
-# Simulators (each in its own terminal — all 4 needed for live-updating data)
-cd project/simulators
+### 1. Backend setup
+
+```powershell
+cd project/backend
+python -m venv venv
+.\venv\Scripts\activate
+pip install -r requirements.txt
+copy .env.example .env
+```
+
+Edit `.env`: set `DATABASE_URL` to your PostgreSQL database and
+`JWT_SECRET_KEY` to a long random string.
+
+### 2. Database and models (one time)
+
+Run the migrations **before** starting the app or seeding users. Alembic does
+not read `.env`, so set the database URL in the shell first:
+
+```powershell
+$env:DATABASE_URL = "postgresql://username:password@localhost:5432/greenops"
+alembic upgrade head
+python -m app.compute_thresholds
+python -m app.train_model
+```
+
+Create the three demo accounts (`infra@`, `sustainability@` and
+`operations@greenops.local`), choosing your own passwords:
+
+```powershell
+$env:INFRA_PASSWORD = "choose-one"
+$env:SUSTAINABILITY_PASSWORD = "choose-one"
+$env:OPERATIONS_PASSWORD = "choose-one"
+python seed_users.py
+```
+
+### 3. Run
+
+API at http://localhost:8000:
+
+```powershell
+uvicorn app.main:app --reload --env-file .env
+```
+
+Simulators, each in its own terminal from `project/simulators` (all four are
+needed for live data):
+
+```powershell
 python server_monitor.py
 python power_monitor.py
 python cooling_monitor.py
 python storage_monitor.py
-
-# Frontend
-cd project/frontend
-npm install
-npm run dev                          # UI at http://localhost:5173
 ```
 
-`project/backend/.env` holds `DATABASE_URL` for a local PostgreSQL database.
-`database.py` reads it automatically — swapping databases is a one-line
-env-var change, no code change. Seed the three role accounts with
-`python -m app.seed_users` (from `project/backend/`).
+Frontend at http://localhost:5173, from `project/frontend`:
 
-**Schema changes go through Alembic**, not manual `ALTER TABLE`:
+```powershell
+npm install
+npm run dev
+```
 
-```bash
+### 4. Retraining the forecasts (optional)
+
+Trained forecast models are included. To retrain them on your own collected
+telemetry (set `DATABASE_URL` in the shell first, as above):
+
+```powershell
+python -m app.train_workload_forecast
+```
+
+### Schema changes
+
+Schema changes go through Alembic, not manual `ALTER TABLE`:
+
+```powershell
 alembic revision --autogenerate -m "describe the change"
 alembic upgrade head
 ```
@@ -146,7 +202,7 @@ data required on day one:
 | `overprovisioned` | used storage below 30% of total capacity |
 
 Per-type idle thresholds (`threshold = mean_cpu − 1.5×std_cpu`, clamped to
-`[5, 35]`), computed once from the real dataset:
+`[5, 35]`), computed once from the Kaggle dataset:
 
 | Type | Threshold | Severity weight |
 |---|---|---|
@@ -163,7 +219,7 @@ Per-type idle thresholds (`threshold = mean_cpu − 1.5×std_cpu`, clamped to
 |---|---|---|
 | PUE | `facility_power ÷ it_power` | Real ratio of two simulated numbers — the one figure here that's genuinely "physical" |
 | Energy (kWh) | True timestamp-based integration of power readings | Correct given simulated input |
-| Cost | Energy × a fixed tariff placeholder | Estimate |
+| Cost | Energy × an illustrative ₹8/kWh tariff | Estimate |
 | Carbon | Energy × a sourced emission factor (default: CEA India FY2024-25 grid average, editable) | Estimate, but sourced, not arbitrary |
 | Water (total + WUE rate) | Energy × per-cooling-type WUE factor, weighted per server | Estimate, built on published factors, not a meter |
 
@@ -172,23 +228,36 @@ grid carbon-intensity API, and an actual facility water meter.
 
 ---
 
-## The two ML models
+## The models
 
-Both trained on the real Kaggle "Green AI Data Center Telemetry" dataset
-(10,000 rows), never on live simulator output.
+**Estimation** (trained on the Kaggle "Green AI Data Center Telemetry"
+dataset, 80/20 random split):
 
 | | CPU model | Power model |
 |---|---|---|
 | Target | CPU utilization | Power draw (rescaled to live IT-power range) |
-| Role | Offline validation — proves the feature set explains CPU behavior | Primary basis for the what-if engine's energy estimate |
-| R² | ≈ 0.845 | ≈ 0.42 |
+| Role | Offline validation: how well the features explain CPU behavior | Basis for the what-if engine's energy estimate |
+| MAE | 4.509 % | 0.213 kW (rescaled) |
+| R² | 0.845 | 0.422 |
 
-Selection rule: lowest MAE wins, but Random Forest / XGBoost must beat
-Linear Regression by ≥5% relative MAE to be chosen over it — on this
-dataset, Linear Regression wins both targets. Expect live prediction error
-to run higher than the offline MAE: the simulators generate telemetry with
-their own simplified formulas, a genuine train/inference distribution
-shift, not a bug.
+The datacenter region column is missing for 39.9% of rows and is not used as a
+model input.
+
+**Forecasting** (trained on stored simulator telemetry, chronological 80/20
+split):
+
+| Forecast | MAE | R² |
+|---|---|---|
+| CPU, 15 minutes | 6.440 | 0.886 |
+| Memory, 15 minutes | 6.585 | 0.851 |
+| CPU, 60 minutes | 6.514 | 0.886 |
+| Memory, 60 minutes | 6.560 | 0.851 |
+
+Selection rule: Linear Regression is kept unless Random Forest or XGBoost
+lowers MAE by more than 5%. Linear Regression was selected for all six. Expect
+live prediction error to be higher than the offline figures for the estimation
+models: the simulators use their own simplified formulas, so live data differs
+from the training data.
 
 ---
 
@@ -202,7 +271,8 @@ compliance readiness), User Management, Login.
 - Verdict pills + plain-English relationship text instead of gauges/rings/
   progress bars.
 - Role-aware navigation (infrastructure manager, sustainability manager,
-  operations engineer), with write actions enforced server-side.
+  operations engineer), with operator decisions and user administration
+  role-checked on the server.
 
 ---
 
@@ -212,7 +282,8 @@ compliance readiness), User Management, Login.
 README.md                    # this file
 project/
   backend/
-    .env                      # DATABASE_URL — never commit real credentials elsewhere
+    .env.example              # copy to .env (never commit .env)
+    seed_users.py             # creates the three demo accounts
     alembic/                  # schema migrations
     app/
       main.py                 # FastAPI app, all endpoints
@@ -224,10 +295,10 @@ project/
       recommendations.py                  # Flag -> recommendation mapping, what-if simulation, ranking
       forecasting.py                        # Near-term CPU/memory forecasting
       auth.py                                 # JWT auth, role guards
-      train_workload_forecast.py                # Trains forecast models from real DB telemetry
+      train_workload_forecast.py                # Trains forecast models from stored telemetry
       compute_thresholds.py                       # Derives per-type idle thresholds from the dataset
-      train_model.py                                # Trains CPU + power validation models
-      data/                                           # Real Kaggle dataset + derived thresholds
+      train_model.py                                # Trains CPU + power estimation models
+      data/                                           # Kaggle dataset + derived thresholds
       ml_artifacts/                                     # Generated models + metrics
     requirements.txt
   simulators/
@@ -239,18 +310,22 @@ project/
         Overview.jsx    Servers.jsx    ServerDetail.jsx    Storage.jsx
         Analytics.jsx    ModelEval.jsx    Login.jsx    UserManagement.jsx
         Recommendations.jsx    RecommendationDetail.jsx    ApprovedActions.jsx
-        Preferences.jsx    Reports.jsx
+        Preferences.jsx    Reports.jsx    ComplianceReadiness.jsx
   frontend-static-legacy/     # old single-file HTML dashboard, reference only
   docs/
-    diagrams/     # activity diagrams, DFD, ER diagram
+    PHASE2.md  ROADMAP.md  ARCHITECTURE.md  DECISIONS.md  PROJECT_FLOW.md
+    diagrams/       # activity diagrams, DFD, ER diagram
+    experiments/    # region-imputation experiment results
+    paper_figures/  # figures used in the paper
 ```
 
 ---
 
 ## Non-negotiable design decisions
 
-1. Data provenance stays honest: live telemetry is simulated, ML training
-   data is real. Never blurred in copy.
+1. Data provenance stays honest: live telemetry is simulated, estimation
+   models train on a public dataset and forecasting models on stored
+   simulator telemetry. Never blurred in copy.
 2. Per-server-type idle thresholds, never one flat global number.
 3. The CPU model excludes its own target from its inputs; the power model
    includes CPU. That asymmetry is intentional.

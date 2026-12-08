@@ -312,27 +312,22 @@ All current telemetry is simulated. These are the data sources to bring in, in
 this order. None has been downloaded or tested yet, so any improvement is
 expected, not measured. Check each source's terms again before using it.
 
-### D1. Processed cluster traces (forecasting check)
-- **What:** a small file (about 1.1 MB) of real server usage, including a
-  processed copy of the Alibaba 2018 machine usage trace.
-- **Link:** https://zenodo.org/records/14564935
-- **Terms:** the record is listed as CC BY 4.0. Alibaba's own terms for the
-  original trace are research or study use only, so treat that part the same way.
-- **Use:** run the persistence baseline and the forecasting models on it (see
-  item 1).
-- **First check:** whether its time interval and columns suit the lag features.
+### D1. Alibaba 2018 machine usage (forecasting check)
+- **What:** per-machine CPU, memory, network and disk readings from about 4,000
+  machines over 8 days. Each row carries a `machine_id`, so one machine's rows
+  are one server's history.
+- **Link:** https://github.com/alibaba/clusterdata
+- **Terms:** research or study use only; a short form is required to download.
+- **Use:** pick a sample of machines, map `cpu_util_percent` and
+  `mem_util_percent`, then run the persistence baseline and the forecasting
+  models on them (see item 1).
+- **Gaps:** no power or server type; network is normalized, not in Gbps; no
+  workload intensity. The models must be retrained without the missing inputs.
+- **Do not use** the small processed copy at zenodo.org/records/14564935 for
+  this: it holds averages over the whole data center, not single machines.
 - **Expected benefit:** shows whether the forecasting holds up on real servers.
 
-### D2. SPECpower results (realistic simulator)
-- **What:** published power of real server models from idle to full load.
-- **Link:** https://www.spec.org/power_ssj2008/results/
-- **Terms:** SPEC fair use rules (https://www.spec.org/products/fairuse/); state
-  the source and the date the data was retrieved.
-- **Use:** pick one server model for each of the four server types and use its
-  idle and peak power in `simulators/power_monitor.py`.
-- **Expected benefit:** simulated power behaves more like real hardware.
-
-### D3. Cloud data center logs (power model)
+### D2. Cloud data center logs (power model)
 - **What:** workload, energy and temperature data from a cloud data center
   (about 797 MB), by Ilager, Toosi, Jha, Brandic and Buyya.
 - **Link:** https://zenodo.org/records/10069402
@@ -342,15 +337,21 @@ expected, not measured. Check each source's terms again before using it.
 - **Expected benefit:** a better power model than the one trained on the Kaggle
   data (R² 0.42).
 
-### D4. Our own machines (live data)
-- **What:** CPU, memory and network readings from a laptop or lab machine.
-- **Use:** a small collector script that posts to `/telemetry/server` every 15
-  seconds. Power would still have to be estimated.
-- **Expected benefit:** real live data in the dashboard, useful for demos.
+### D3. SPECpower results (realistic simulator)
+- **What:** published power of real server models from idle to full load.
+- **Link:** https://www.spec.org/power_ssj2008/results/
+- **Terms:** SPEC fair use rules (https://www.spec.org/products/fairuse/); state
+  the source and the date the data was retrieved.
+- **Use:** pick one server model for each of the four server types and use its
+  idle and peak power in `simulators/power_monitor.py`.
+- **Expected benefit:** simulated power behaves more like real hardware.
 
-### D5. Electricity Maps (carbon-aware scheduling)
+### D4. Electricity Maps (carbon-aware scheduling)
 - **What:** hourly grid carbon intensity, including India.
-- **Link:** https://app.electricitymaps.com/auth/signup
+- **Link:** https://portal.electricitymaps.com/datasets (past data) and
+  https://app.electricitymaps.com/auth/signup (API access)
+- **To confirm:** that Southern India hourly data for 2021 to 2024 is
+  available for download with a free account.
 - **Terms:** free for academic research with attribution; use in a product needs
   a paid plan (https://www.electricitymaps.com/free). Forecasts and India
   history in free access are not confirmed. Keep the token in `.env`.
@@ -360,6 +361,12 @@ expected, not measured. Check each source's terms again before using it.
 - **Keep separate:** the fixed 0.710 kg CO2/kWh factor stays for ESG reporting.
   The two sources may count emissions differently, so do not mix them.
 - **Expected benefit:** lower carbon for flexible work. It does not save energy.
+
+### D5. Our own machines (live data)
+- **What:** CPU, memory and network readings from a laptop or lab machine.
+- **Use:** a small collector script that posts to `/telemetry/server` every 15
+  seconds. Power would still have to be estimated.
+- **Expected benefit:** real live data in the dashboard, useful for demos.
 
 ---
 
