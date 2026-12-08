@@ -306,6 +306,63 @@ If only five things get done: items 1, 3, 5, 10 and 12.
 
 ---
 
+## Data sources for the next version
+
+All current telemetry is simulated. These are the data sources to bring in, in
+this order. None has been downloaded or tested yet, so any improvement is
+expected, not measured. Check each source's terms again before using it.
+
+### D1. Processed cluster traces (forecasting check)
+- **What:** a small file (about 1.1 MB) of real server usage, including a
+  processed copy of the Alibaba 2018 machine usage trace.
+- **Link:** https://zenodo.org/records/14564935
+- **Terms:** the record is listed as CC BY 4.0. Alibaba's own terms for the
+  original trace are research or study use only, so treat that part the same way.
+- **Use:** run the persistence baseline and the forecasting models on it (see
+  item 1).
+- **First check:** whether its time interval and columns suit the lag features.
+- **Expected benefit:** shows whether the forecasting holds up on real servers.
+
+### D2. SPECpower results (realistic simulator)
+- **What:** published power of real server models from idle to full load.
+- **Link:** https://www.spec.org/power_ssj2008/results/
+- **Terms:** SPEC fair use rules (https://www.spec.org/products/fairuse/); state
+  the source and the date the data was retrieved.
+- **Use:** pick one server model for each of the four server types and use its
+  idle and peak power in `simulators/power_monitor.py`.
+- **Expected benefit:** simulated power behaves more like real hardware.
+
+### D3. Cloud data center logs (power model)
+- **What:** workload, energy and temperature data from a cloud data center
+  (about 797 MB), by Ilager, Toosi, Jha, Brandic and Buyya.
+- **Link:** https://zenodo.org/records/10069402
+- **Terms:** CC BY 4.0; cite the authors' UCC 2023 paper.
+- **Use:** map its columns to ours, retrain the three algorithms in
+  `train_model.py` and test on later data.
+- **Expected benefit:** a better power model than the one trained on the Kaggle
+  data (R² 0.42).
+
+### D4. Our own machines (live data)
+- **What:** CPU, memory and network readings from a laptop or lab machine.
+- **Use:** a small collector script that posts to `/telemetry/server` every 15
+  seconds. Power would still have to be estimated.
+- **Expected benefit:** real live data in the dashboard, useful for demos.
+
+### D5. Electricity Maps (carbon-aware scheduling)
+- **What:** hourly grid carbon intensity, including India.
+- **Link:** https://app.electricitymaps.com/auth/signup
+- **Terms:** free for academic research with attribution; use in a product needs
+  a paid plan (https://www.electricitymaps.com/free). Forecasts and India
+  history in free access are not confirmed. Keep the token in `.env`.
+- **Use:** store hourly values, build a typical day, and suggest the cleanest
+  start time for flexible jobs. GreenOps has no concept of a "job" yet, so that
+  has to be added first.
+- **Keep separate:** the fixed 0.710 kg CO2/kWh factor stays for ESG reporting.
+  The two sources may count emissions differently, so do not mix them.
+- **Expected benefit:** lower carbon for flexible work. It does not save energy.
+
+---
+
 ## Original design notes (historical)
 
 The sections below are the original roadmap, kept for reference. Items 2, 3, 4
